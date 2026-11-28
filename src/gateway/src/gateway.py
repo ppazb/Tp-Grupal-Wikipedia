@@ -214,7 +214,8 @@ class ServidorGateway:
         )
 
         with self._lock_clientes:
-            terminados = {h for h in self._hilos if not h.is_alive()}
+            # un hilo agregado pero todavia sin start() no esta vivo ni terminado: no se puede hacer join
+            terminados = {h for h in self._hilos if h.ident is not None and not h.is_alive()}
             for terminado in terminados:
                 terminado.join()
             self._hilos.difference_update(terminados)
