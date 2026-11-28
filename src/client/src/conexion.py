@@ -1,4 +1,4 @@
-"""Operaciones TCP interrumpibles mediante el descriptor del apagado común."""
+"""Operaciones TCP que se pueden interrumpir con el descriptor del apagado comun"""
 
 from selectors import DefaultSelector, EVENT_READ, EVENT_WRITE
 import socket
@@ -6,7 +6,7 @@ from time import monotonic
 
 
 class ConexionInterrumpible:
-    """Espera disponibilidad o apagado, conservando el timeout de envío del socket."""
+    """Espera que el socket este listo o que pidan apagar, sin tocar el timeout de envio del socket"""
 
     def __init__(self, conexion, apagado):
         self._conexion = conexion
@@ -30,7 +30,7 @@ class ConexionInterrumpible:
             raise socket.timeout('Se agotó el plazo de envío TCP')
 
     def recv(self, cantidad):
-        """Recibe bytes disponibles o espera datos y señales sin sondeo periódico."""
+        """Recibe lo que haya o espera datos y señales, sin hacer polling"""
         while True:
             self._esperar(EVENT_READ)
             try:
@@ -39,7 +39,7 @@ class ConexionInterrumpible:
                 continue
 
     def sendall(self, datos):
-        """Completa escrituras parciales o abandona el frame ante apagado o timeout."""
+        """Termina las escrituras parciales, o abandona el frame si hay apagado o timeout"""
         limite = None if self._timeout is None else monotonic() + self._timeout
         pendiente = memoryview(datos)
         while pendiente:

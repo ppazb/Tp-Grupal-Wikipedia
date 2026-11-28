@@ -18,13 +18,14 @@ def _nombre_consulta(nombre_entrada):
 
 
 class _Transferencia:
-    """Imagen en armado: los fragmentos se escriben en su desplazamiento, lleguen en el orden que lleguen."""
+    """Imagen que se esta armando: cada fragmento se escribe en su desplazamiento, 
+    llegue en el orden que llegue"""
 
     def __init__(self, ruta, total_bytes):
         self.ruta = ruta
         self.total_bytes = total_bytes
         self.archivo = open(ruta, "wb")
-        self.desplazamientos = set()  # una reentrega no debe contarse dos veces
+        self.desplazamientos = set()  # una reentrega no tiene que contarse dos veces
         self.recibidos = 0
 
     @property
@@ -36,11 +37,13 @@ class EscritorResultados:
     """
     Guarda en un directorio los resultados que llegan por lotes.
 
-    Cada consulta tiene su archivo (q1.csv, q2.csv, q4.csv, ...) con una fila por registro
-    y encabezado, y los rechazos van a errores.csv. Las imágenes de Q2 se reconstruyen en
-    imagenes/<id_transferencia>.img y se indexan en q2.csv al completarse
-    un artículo sin imagen figura con la columna archivo vacía
-    Al crearse, borra los CSV y las imágenes que dejó una ejecucion anterior
+    Cada consulta tiene su archivo (q1.csv, q2.csv, q4.csv, q5.csv) con una fila por registro
+    y encabezado, y los rechazos van a errores.csv.  
+    Al crearse borra los CSV y las imagenes que dejo una ejecucion anterior.
+    
+    Especificos de q2: Las imagenes de Q2 se arman en
+    imagenes/<id_transferencia>.img y se agregan a q2.csv cuando estan completas.
+    Un articulo sin imagen queda con la columna archivo vacia.
     """
 
     def __init__(self, directorio, comprobar_detencion=None):
@@ -52,7 +55,7 @@ class EscritorResultados:
         os.makedirs(os.path.join(directorio, DIRECTORIO_IMAGENES), exist_ok=True)
 
     def _limpiar_resultados_previos(self):
-        """Una ejecución no debe mezclarse con los archivos de la anterior: borra imágenes y CSV."""
+        """Una ejecucion no se tiene que mezclar con los archivos de la anterior, asi que borra imagenes y CSV"""
         shutil.rmtree(os.path.join(self._directorio, DIRECTORIO_IMAGENES), ignore_errors=True)
         if os.path.isdir(self._directorio):
             for nombre in os.listdir(self._directorio):

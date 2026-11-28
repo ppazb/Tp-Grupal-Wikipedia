@@ -48,15 +48,15 @@ def _abrir_conexion():
 
 class SesionGateway:
     """
-    Ejecución del cliente en el gateway, con una conexión que se restablece sola.
+    La ejecucion del cliente en el gateway, con una conexion que se vuelve a armar sola.
 
-    Guarda en memoria (no en disco, porque un cliente que muere se relanza como nuevo) el id de la
-    ejecución, la última secuencia de resultado escrita, el lote DATOS sin confirmar
-    y si el EOF quedó sin confirmar.
-    
-    Ante un corte de la conexión reconecta con backoff, manda REANUDAR y, según lo que el
-    gateway diga haber procesado, reenvía el lote o el EOF pendiente o los da por confirmados.
-    No se reconecta ante InterruptedError (apagado) ni ante un frame ERROR del gateway.
+    Guarda en memoria (no en disco, pq un cliente que muere se relanza como uno nuevo) el id de
+    la ejecucion, la ultima secuencia de resultado que escribio, el lote DATOS sin confirmar
+    y si el EOF quedo sin confirmar.
+
+    Si se corta la conexion reconecta con backoff, manda REANUDAR y segun lo que el gateway
+    diga que proceso, reenvia el lote o el EOF pendiente o los da por confirmados.
+    No reconecta si es InterruptedError (apagado) ni si el gateway manda un frame ERROR
     """
 
     def __init__(self, max_bytes, detener, escritor, abrir_conexion=_abrir_conexion,
@@ -70,10 +70,10 @@ class SesionGateway:
         self._transporte = None
         self.id_ejecucion = None
         self.ultima_secuencia = 0
-        self.ultima_confirmada = 0  # última secuencia confirmada al gateway con un ACK
-        self.lote_pendiente = None #(número, cuerpo) del ultimo DATOS sin confirmar
+        self.ultima_confirmada = 0  # ultima secuencia que le confirme al gateway con un ACK
+        self.lote_pendiente = None # (numero, cuerpo) del ultimo DATOS sin confirmar
         self.eof_pendiente = False
-        # lo que el gateway ya informo en el último REANUDADO
+        # lo que el gateway ya informó en el último REANUDADO
         self.lotes_procesados = 0
         self.eof_recibido = False
 
@@ -153,7 +153,7 @@ class SesionGateway:
                  self.id_ejecucion, self.lotes_procesados, self.eof_recibido)
 
     def _con_reconexion(self, intento, confirmado_al_reconectar=None):
-        """Ejecuta intento(); si se corta la conexión, reconecta y reintenta salvo que ya esté confirmado."""
+        """Ejecuta intento(), si se corta la conexion reconecta y reintenta (salvo que ya este confirmado)"""
         while True:
             try:
                 return intento()
@@ -217,7 +217,7 @@ class SesionGateway:
     #ENVIO
 
     def enviar_lote(self, numero, cuerpo):
-        """Envía el lote DATOS y espera su ACK; si se corta la conexión lo reenvía salvo que el gateway ya lo tenga."""
+        """Envía el lote DATOS y espera su ACK. Si se corta la conexión lo reenvía salvo que el gateway ya lo tenga."""
         self.lote_pendiente = (numero, cuerpo)
 
         def intento():
@@ -228,7 +228,7 @@ class SesionGateway:
         self.lote_pendiente = None
 
     def enviar_eof(self, cuerpo, lotes):
-        """Envía el EOF y espera su ACK; si se corta la conexión lo reenvía salvo que el gateway ya lo tenga."""
+        """Manda el EOF y espera el ACK. Si se corta la conexion lo reenvia, salvo que el gateway ya lo tenga"""
         self.eof_pendiente = True
 
         def intento():
@@ -238,9 +238,8 @@ class SesionGateway:
         self._con_reconexion(intento, lambda: self.eof_recibido)
         self.eof_pendiente = False
 
-    # Tras el EOF el gateway sigue enviando resultados hasta el FIN. El gateway conserva los resultados
-    # hasta que el cliente los escribió y confirma el FIN: si la conexión se corta antes del ACK,
-    # se reanuda y el gateway envía el FIN de nuevo.
+    # despues del EOF el gateway sigue mandando resultados hasta el FIN. Los conserva hasta que
+    # yo los escribo y confirmo el FIN, asi que si se corta antes del ACK reanudo y me manda el FIN de nuevo
     def recibir_resultados(self):
         def intento():
             tipo, cuerpo = self._leer_respuesta("los resultados")
@@ -263,7 +262,7 @@ def _enviar_filas(sesion, manejador, filas):
     while pendientes:
         sesion.comprobar_detencion()
         lote = pendientes.pop(0)
-        # el número lo da la cantidad de lotes ya confirmados: un único lote queda sin confirmar a la vez
+        # el numero sale de la cantidad de lotes ya confirmados: hay un solo lote sin confirmar a la vez
         numero = manejador.lotes_confirmados + 1
         try:
             cuerpo = manejador.serializar_lote(numero, lote)
@@ -286,7 +285,7 @@ def enviar_parquets(ruta_directorio, sesion, max_bytes, tamano_lote):
     inicio = time.monotonic()
     manejador = ManejadorMensajes(max_bytes, comprobar_detencion=sesion.comprobar_detencion)
     filas_enviadas = 0
-    # Se lee siempre del mismo iterador: tras una reconexión no se vuelve a leer nada
+    # leo siempre del mismo iterador, asi que tras una reconexion no se vuelve a leer nada
     with closing(iterar_lotes(ruta_directorio, tamano_lote, sesion.comprobar_detencion)) as lotes:
         for filas in lotes:
             sesion.comprobar_detencion()

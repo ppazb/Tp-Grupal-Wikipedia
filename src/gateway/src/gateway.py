@@ -64,7 +64,7 @@ def _rutas_articulos(configuracion):
     return tuple(rutas)
 
 class PublicadorMiddleware:
-    """Mantiene un middleware por hilo de cliente, abierto y cerrado por su dueño."""
+    """Un middleware por cada hilo de cliente, lo abre y lo cierra su dueño"""
 
     def __init__(self, configuracion, rutas, detener):
         self._configuracion = configuracion
@@ -84,7 +84,7 @@ class PublicadorMiddleware:
         return self._local.middleware
 
     def publicar(self, id_ejecucion, numero_lote, indice, lote):
-        """Publica un sub-lote en todas las ramas con ids repetibles: reenviar el mismo lote da los mismos ids."""
+        """Publica un sub-lote en todas las ramas con ids repetibles: si reenvio el mismo lote salen los mismos ids"""
         id_entrada = f"{id_ejecucion}:{numero_lote}"
         self._obtener().publicar_en_ramas(tuple(
             EnvioDatos.nuevo(ruta.destino, Datos(Entrada(id_ejecucion, ruta.entrada), lote),
@@ -102,7 +102,7 @@ class PublicadorMiddleware:
         self._detener.set()
 
     def cerrar_cliente(self):
-        """Libera la conexión del hilo actual sin emitir EOF; admite repetir el cierre."""
+        """Libera la conexion del hilo actual sin mandar EOF (se puede repetir)"""
         recursos = getattr(self._local, 'recursos', None)
         if recursos is not None:
             del self._local.middleware, self._local.recursos
@@ -111,8 +111,7 @@ class PublicadorMiddleware:
 
 class ServidorGateway:
     """
-    Acepta clientes con sockets TCP (un hilo por conexión) y deriva lotes al middleware.
-
+    Acepta clientes por sockets TCP (un hilo por conexion) y manda los lotes al middleware
     """
 
     def __init__(self, host, puerto, max_bytes, rutas, publicador, detener, espera_ack_error, registro,
@@ -147,7 +146,7 @@ class ServidorGateway:
         
         finally:
             self._socket = None
-            # ExitStack intenta todos los pasos aunque falle una limpieza previa.
+            # ExitStack hace todos los pasos aunque falle una limpieza anterior
             with ExitStack() as limpieza:
                 if self._vigilante is not None and self._vigilante.ident is not None:
                     limpieza.callback(self._vigilante.join)
@@ -200,7 +199,7 @@ class ServidorGateway:
                     cliente.setblocking(True)
                     self._lanzar_cliente(cliente, direccion)
 
-    # Despierta el selector de aceptación cuando un hilo solicita la detención.
+    # despierta el selector de aceptacion cuando un hilo pide la detencion
     def _despertar_accept_al_detener(self, servidor):
         self._detener.wait()
         try:
@@ -226,7 +225,7 @@ class ServidorGateway:
             hilo.start()
         
         except Exception:
-            # no se pudo iniciar el hilo: cerrar el socket y sacar de la lista de clientes
+            # no se pudo iniciar el hilo: cierro el socket y lo saco de la lista de clientes
             with self._lock_clientes:
                 self._clientes.discard(cliente)
                 self._hilos.discard(hilo)
@@ -266,7 +265,7 @@ class ServidorGateway:
             with self._lock_clientes:
                 self._clientes.discard(cliente)
 
-    # Envia ERROR y espera el ACK del cliente (o su cierre) hasta limite de tiempo
+    # envia ERROR y espera el ACK del cliente (o que cierre) hasta un limite de tiempo
     def _notificar_error(self, cliente, direccion, mensaje):
         if self._detener.is_set():
             return
@@ -291,8 +290,8 @@ class ServidorGateway:
     def _procesar_cliente(self, cliente):
         sesion = SesionCliente(cliente, self._max_bytes)
         ejecucion, ultima_secuencia = self._identificar(cliente)
-        # Un cliente real se anuncia con su primer frame: el healthcheck abre y cierra
-        # el socket sin enviar nada y no debe contarse como cliente
+        # un cliente de verdad se anuncia con su primer frame, el healthcheck abre y cierra
+        # el socket sin mandar nada y no cuenta como cliente
         if ejecucion is None:
             return
         try:
@@ -302,14 +301,14 @@ class ServidorGateway:
             else:
                 sesion.enviar(
                     TipoFrame.REANUDADO, codificar_reanudado(ejecucion.lotes_procesados, ejecucion.eof_recibido))
-            # Los resultados pueden llegar mientras el cliente sigue enviando: el emisor arranca ya
+            # los resultados pueden llegar mientras el cliente todavia manda lotes, asi que el emisor arranca ya
             self._lanzar_emisor(ejecucion, sesion, ultima_secuencia or 0)
             self._atender_ejecucion(cliente, sesion, ejecucion)
         finally:
             self._soltar(ejecucion, sesion)
 
-    # Primer frame de la conexión: INICIO crea una ejecución, REANUDAR retoma una conocida.
-    # Devuelve (ejecucion, ultima secuencia recibida por el cliente o None si es nueva) o (None, None) si se cerró sin hablar.
+    # primer frame de la conexion: INICIO crea una ejecucion, REANUDAR retoma una que ya conozco.
+    # Devuelve (ejecucion, ultima secuencia que recibio el cliente, o None si es nueva) o (None, None) si cerro sin hablar
     def _identificar(self, cliente):
         try:
             frame = recibir_frame(cliente, self._max_bytes, permitir_cierre=True)
@@ -338,9 +337,9 @@ class ServidorGateway:
 
         raise ValueError("La conexión debe comenzar con INICIO o REANUDAR")
 
-    # Termina la conexión. Si el gateway no se apaga y era la vigente de una ejecución no terminada,
-    # el cliente murió (uno que se cae se relanza como nuevo): la ejecución se abandona.
-    # Si el gateway se apaga no se abandona nada: el estado queda en disco para reanudar.
+    # Termina la conexion. Si el gateway no se esta apagando y era la vigente de una ejecucion que no termino,
+    # el cliente murio (si se cae se relanza como uno nuevo) y la ejecucion se abandona.
+    # Si el que se apaga es el gateway no se abandona nada, el estado queda en disco para reanudar
     def _soltar(self, ejecucion, sesion):
         sesion.marcar_rota()
         if ejecucion.desadjuntar(sesion) and not ejecucion.cerrada and not self._detener.is_set():
@@ -365,9 +364,9 @@ class ServidorGateway:
         filas_totales = 0
         inicio = ejecucion.inicio
 
-        # El socket es bloqueante y sin timeout: se duerme en recv hasta que llega
-        # el siguiente frame. El apagado despierta este recv cerrando el socket.
-        # Tras el EOF se sigue leyendo: así se nota si el cliente se fue antes del FIN.
+        # el socket es bloqueante y sin timeout: duermo en recv hasta que llega el
+        # siguiente frame. El apagado despierta este recv cerrando el socket.
+        # Despues del EOF sigo leyendo, asi me doy cuenta si el cliente se fue antes del FIN
         while not self._detener.is_set():
             try:
                 frame = recibir_frame(cliente, self._max_bytes, permitir_cierre=True)
@@ -377,7 +376,7 @@ class ServidorGateway:
 
             self._comprobar_detencion()
 
-            # Se desconectó: _soltar decide si la ejecución se abandona
+            # se desconecto: _soltar decide si la ejecucion se abandona
             if frame is None:
                 return
 
@@ -388,12 +387,12 @@ class ServidorGateway:
                 descartadas, totales = self._recibir_lote(ejecucion, numero, filas, filas_descartadas)
                 filas_descartadas += descartadas
                 filas_totales += totales
-                # ACK: se confirma la recepción del lote (también el de uno ya procesado, sin publicar)
+                # ACK: confirmo la recepcion del lote (tambien si ya estaba procesado, sin publicar)
                 sesion.enviar(TipoFrame.ACK, numero.to_bytes(BYTE_8, "big"))
                 continue
 
-            # El cliente confirma los resultados que ya escribió. Si confirma todos y el FIN ya se envió
-            # por esta sesión, la ejecución terminó: se borran sus logs.
+            # el cliente confirma los resultados que ya escribio. Si confirma todos y el FIN ya se mando
+            # por esta sesion, la ejecucion termino y se borran sus logs
             if tipo is TipoFrame.ACK:
                 if len(cuerpo) != BYTE_8:
                     raise ValueError("El ACK del cliente debe llevar la última secuencia escrita")
@@ -405,16 +404,16 @@ class ServidorGateway:
                     return
                 continue
 
-            # solo puedo recibir dato, eof o ack
+            # solo puedo recibir datos, eof o ack
             if tipo is not TipoFrame.EOF:
                 raise ValueError("Tipo de frame externo no admitido")
 
-            # EOF: se espera que el cuerpo contenga la cantidad de lotes recibidos
+            # EOF: el cuerpo tiene que traer la cantidad de lotes que mando el cliente
             with ejecucion.lock_lotes:
                 self._verificar_eof(cuerpo, ejecucion.lotes_procesados)
                 if not ejecucion.eof_recibido:
                     self._publicador.finalizar(ejecucion.id)
-                    # el EOF queda escrito antes del ACK; si se cae antes, el cliente lo reenvía
+                    # el EOF queda escrito antes del ACK, si se cae antes el cliente lo reenvia
                     ejecucion.registrar_eof()
                     LOG.info("Ejecución %s: EOF recibido a los %.1f s; %d lotes, %d filas (%d descartadas), publicados en %s",
                         ejecucion.id, time.monotonic() - inicio, ejecucion.lotes_procesados, filas_totales,
@@ -423,9 +422,9 @@ class ServidorGateway:
                 procesados = ejecucion.lotes_procesados
             sesion.enviar(TipoFrame.ACK, procesados.to_bytes(BYTE_8, "big"))
 
-    # Publica el lote si es el siguiente al último procesado; uno ya procesado se ignora; otro es un error.
-    # Primero se publica (con confirmación del broker) y recién después se escribe LOTE(n): si el gateway
-    # se cae en el medio, el cliente reenvía el lote y sale con los mismos ids.
+    # Publica el lote si es el siguiente al ultimo procesado, si ya estaba procesado lo ignora y si no es un error.
+    # Primero se publica (con confirmacion del broker) y recien despues se escribe LOTE(n): si el gateway
+    # se cae en el medio el cliente reenvia el lote y sale con los mismos ids
     def _recibir_lote(self, ejecucion, numero, filas, descartadas_previas):
         with ejecucion.lock_lotes:
             procesados = ejecucion.lotes_procesados
@@ -437,7 +436,7 @@ class ServidorGateway:
             ejecucion.registrar_lote(numero)
             return descartadas, totales
 
-    # El cliente no volverá. Si no había EOF se cierra la entrada para que los workers no esperen más datos
+    # El cliente no vuelve. Si no habia EOF cierro la entrada para que los workers no esperen mas datos
     def _abandonar(self, ejecucion):
         if ejecucion.cerrada:
             return
@@ -454,7 +453,7 @@ class ServidorGateway:
 
         self._publicador.finalizar(ejecucion.id)
 
-    # Ejecuciones recuperadas al arrancar: si su cliente no se reconecta a tiempo, se abandonan
+    # Ejecuciones recuperadas al arrancar: si su cliente no se reconecta a tiempo se abandonan
     def _programar_reanudaciones(self):
         for ejecucion in self._registro.recuperadas:
             temporizador = threading.Timer(self._espera_reanudacion, self._abandonar_sin_reanudar, (ejecucion,))
@@ -504,9 +503,9 @@ class ServidorGateway:
         
         return descartadas, len(filas)
 
-    # Publica los artículos; un lote que no entra en un mensaje se divide a la mitad.
-    # La división es determinística: reprocesar el mismo lote da los mismos sub-lotes y, con
-    # ellos, los mismos ids (id_entrada = ejecución:lote, indice = posición del sub-lote).
+    # Publica los articulos, si un lote no entra en un mensaje lo parto a la mitad.
+    # La division es deterministica: si reprocesan el mismo lote salen los mismos sub-lotes y,
+    # con eso, los mismos ids (id_entrada = ejecucion:lote, indice = posicion del sub-lote)
     def _publicar_articulos(self, id_ejecucion, numero_lote, articulos):
         pendientes = [articulos]
         indice = 0
@@ -521,7 +520,7 @@ class ServidorGateway:
             
             except ErrorMensaje:
 
-                # un rechazo por tamaño no deja publicaciones parciales
+                # si lo rechazan por tamaño no quedan publicaciones parciales
                 if len(lote) == 1:
                     raise
                 
@@ -593,7 +592,7 @@ def ejecutar_gateway(detener, apagado):
     if GATEWAY_ERROR_ACK_SECONDS <= 0:
         raise ValueError("GATEWAY_ERROR_ACK_SECONDS debe ser mayor que cero")
 
-    # Se recuperan las ejecuciones en curso antes de aceptar conexiones y de iniciar el receptor de resultados
+    # recupero las ejecuciones en curso antes de aceptar conexiones y de arrancar el receptor de resultados
     entradas_esperadas = {ruta.entrada for ruta in configuracion.rutas if ruta.destino == RESULTS_GROUP}
     registro = RegistroEjecuciones(WAL_DIR, entradas_esperadas, configuracion.limites.ventana_lotes)
     publicador_config = replace(configuracion, proceso=IdentidadProceso(GATEWAY_GROUP, GATEWAY_INSTANCE))

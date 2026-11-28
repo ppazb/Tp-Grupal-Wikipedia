@@ -1,11 +1,10 @@
-"""Detección de lotes duplicados por (id_entrada, indice) dentro de cada origen.
+"""Detecta lotes duplicados por (id_entrada, indice) dentro de cada origen.
 
-Todas las rutas entran por afinidad: un lote reentregado o republicado por su
-productor vuelve siempre a la misma réplica, así que alcanza con recordar los
-últimos K lotes de cada (ejecución, origen). K es limites.ventana_lotes, el mismo
-valor que usa el middleware, y la memoria es fija por productor.
+Como todo entra por afinidad, un lote reenviado vuelve siempre a la misma réplica,
+asi que alcanza con acordarse de los ultimos K lotes de cada (ejecucion, origen).
+K es limites.ventana_lotes, el mismo que usa el middleware, y la memoria queda fija.
 
-es_duplicado(entrega) consulta sin modificar; registrar(entrega) anota el lote.
+es_duplicado() solo consulta, registrar() anota el lote.
 """
 
 from src.common.protocol.dto import IdentidadProceso
@@ -16,7 +15,7 @@ MAX_BYTES_SERIALIZADO = 1 << 28
 
 
 class DedupPorOrigen:
-    """Una VentanaLotes de K ids por cada (id_ejecucion, origen)."""
+    """Una VentanaLotes de K ids por cada (id_ejecucion, origen)"""
 
     def __init__(self, k):
         self._k = k
@@ -33,12 +32,12 @@ class DedupPorOrigen:
         ventana.registrar(entrega.id_entrada, entrega.indice)
 
     def cerrar_ejecucion(self, id_ejecucion):
-        """Libera las ventanas de una ejecución terminada."""
+        """Libera las ventanas de una ejecucion que ya termino"""
         for clave in [c for c in self._ventanas if c[0] == id_ejecucion]:
             del self._ventanas[clave]
 
     def serializar(self, id_ejecucion):
-        """Bytes con las ventanas de una ejecución: cantidad de orígenes y, por origen, su ventana."""
+        """Pasa a bytes las ventanas de una ejecucion: cantidad de origenes y la ventana de cada uno"""
         origenes = sorted((origen for ejecucion, origen in self._ventanas if ejecucion == id_ejecucion),
                           key=lambda origen: (origen.grupo, origen.instancia))
         escritor = EscritorBinario(MAX_BYTES_SERIALIZADO)
@@ -50,7 +49,7 @@ class DedupPorOrigen:
         return escritor.resultado()
 
     def restaurar(self, id_ejecucion, datos):
-        """Reemplaza las ventanas de la ejecución por las del blob de serializar()."""
+        """Pisa las ventanas de la ejecucion con las que vienen en el blob de serializar()"""
         lector = LectorBinario(datos)
         nuevas = {}
         for _ in range(lector.entero(BYTES_U32)):

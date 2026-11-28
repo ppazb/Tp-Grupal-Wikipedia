@@ -1,21 +1,22 @@
 """
 Estado durable de las ejecuciones del gateway.
 
-Por ejecución hay dos logs (WAL con CRC y fsync), cada uno en su subdirectorio de WAL_DIR:
+Por cada ejecucion hay dos logs (WAL con CRC y fsync), cada uno en su subdirectorio de WAL_DIR:
 
 control/<id>.log : INICIO, LOTE(n), EOF, ENTRADA_CERRADA(nombre), COMPLETA, ABANDONADA, FIN
 resultados/<id>.log : [BASE(n)] y un registro por resultado aceptado: clave de deduplicación + lote ya codificado
 
 La secuencia de un resultado (la que viaja en RESULTADO) empieza en 1. El cliente confirma con ACK
-los resultados que ya escribió; cada RESULTADOS_POR_COMPACTACION confirmados el log se reemplaza por
-BASE(n) (la secuencia del primer resultado que queda) y los resultados sin confirmar. El log de
-control se reemplaza por una foto cada LOTES_POR_COMPACTACION lotes. La ejecución termina recién
-cuando el cliente confirma el FIN (ACK con la última secuencia) y entonces se borran los logs.
-Una ejecución terminada (FIN o ABANDONADA) se anota en el registro de cerradas
-de cada WalsPorEjecucion y se borran sus logs.
+los resultados que ya escribio, y cada RESULTADOS_POR_COMPACTACION confirmados el log se reemplaza
+por BASE(n) (la secuencia del primer resultado que queda) mas los que faltan confirmar. El log de
+control se reemplaza por una foto cada LOTES_POR_COMPACTACION lotes. La ejecucion termina recien
+cuando el cliente confirma el FIN (ACK con la ultima secuencia) y ahi se borran los logs.
 
-Cada ejecución tiene su propia condición: protege su estado y sus logs, y despierta a quien espera
-resultados nuevos. Nunca se publica al middleware ni se envía al socket con ella tomada.
+Una ejecucion terminada (FIN o ABANDONADA) se anota en el registro de cerradas de cada
+WalsPorEjecucion y se borran sus logs.
+
+Cada ejecucion tiene su propia condicion: protege el estado y los logs, y despierta a quien espera
+resultados nuevos. Nunca se publica al middleware ni se manda al socket con la condicion tomada
 """
 
 import logging
@@ -39,7 +40,7 @@ _ENTRADA_CERRADA = b"N"
 _COMPLETA = b"C"
 _ABANDONADA = b"A"
 _FIN = b"F"
-_BASE = b"B"  # primer registro del log de resultados tras una compactación
+_BASE = b"B"  # primer registro del log de resultados despues de compactar
 
 RESULTADOS_POR_COMPACTACION = 1_000
 LOTES_POR_COMPACTACION = 1_000
@@ -100,14 +101,14 @@ class Ejecucion:
         self.cerrada = False
         self.entradas_cerradas = set()
         self.sesion = None
-        # Solo reaparece el último lote escrito antes de una caída: alcanzan las últimas K claves
+        # solo puede reaparecer el ultimo lote escrito antes de una caida, asi que alcanzan las ultimas K claves
         self._claves = deque(maxlen=registro.ventana)
-        self.base = 1                # secuencia del resultado en _posiciones[0]
-        self.confirmada = 0          # última secuencia confirmada por el cliente
+        self.base = 1 # secuencia del resultado que esta en _posiciones[0]
+        self.confirmada = 0 # ultima secuencia que confirmo el cliente
         self._ultima_compactacion = 0
         self._posiciones = []
         self._lotes_desde_compactacion = 0
-        self._sesion_con_fin = None  # sesión a la que se le envió el FIN
+        self._sesion_con_fin = None  # sesion a la que se le mando el FIN
 
     # CONTROL:
 
@@ -128,7 +129,7 @@ class Ejecucion:
                 self._compactar_control()
 
     def _compactar_control(self):
-        """Reemplaza el log de control por su estado actual; se llama con la condición tomada."""
+        """Reemplaza el log de control por el estado actual (se llama con la condicion tomada)"""
         registros = [_INICIO, _LOTE + self.lotes_procesados.to_bytes(_BYTES_NUMERO, "big")]
         if self.eof_recibido:
             registros.append(_EOF)
@@ -146,7 +147,7 @@ class Ejecucion:
                 self.eof_recibido = True
 
     def registrar_entrada_cerrada(self, nombre):
-        """Persiste el cierre consolidado de una entrada; devuelve True si con él la ejecución quedó completa."""
+        """Persiste el cierre de una entrada. Devuelve True si con ese cierre la ejecucion quedo completa"""
         with self.condicion:
             if self.cerrada:
                 return False
@@ -171,7 +172,7 @@ class Ejecucion:
             return clave in self._claves
 
     def agregar_resultado(self, clave, contenido):
-        """Persiste un resultado y despierta a los emisores. False si es un duplicado o la ejecución terminó."""
+        """Persiste un resultado y despierta a los emisores. Devuelve False si es duplicado o la ejecucion ya termino"""
         with self.condicion:
             if self.cerrada or clave in self._claves:
                 return False
@@ -190,13 +191,13 @@ class Ejecucion:
         return self.base - 1 + len(self._posiciones)
 
     def leer_resultado(self, secuencia):
-        """Contenido del resultado de esa secuencia (desde 1); el llamador debe tener la condición."""
+        """Contenido del resultado de esa secuencia (desde 1), el que llama tiene que tener la condicion"""
         _, contenido = _decodificar_resultado_guardado(
             self._registro.resultados.leer_en(self.id, self._posiciones[secuencia - self.base]))
         return contenido
 
     def confirmar(self, secuencia):
-        """El cliente escribió los resultados hasta esa secuencia: se compacta el log si ya son muchos."""
+        """El cliente escribió los resultados hasta esa secuencia, si ya son muchos se compacta el log"""
         with self.condicion:
             if secuencia > self.cantidad_resultados:
                 raise ValueError("ACK de una secuencia todavía no enviada")
@@ -209,7 +210,7 @@ class Ejecucion:
                 self._compactar_resultados()
 
     def _compactar_resultados(self):
-        """Deja en el log solo lo no confirmado; se llama con la condición tomada."""
+        """Deja en el log solo lo que falta confirmar (se llama con la condicion tomada)"""
         nueva_base = self.confirmada + 1
         cabecera = _BASE + nueva_base.to_bytes(_BYTES_NUMERO, "big")
         nuevas_posiciones = []
@@ -230,7 +231,7 @@ class Ejecucion:
         self._ultima_compactacion = self.confirmada
 
     def marcar_fin_enviado(self, sesion):
-        """Anota que el FIN va a enviarse por esa sesión: solo su ACK puede cerrar la ejecución."""
+        """Anota que el FIN se va a mandar por esa sesion: solo el ACK de esa sesion puede cerrar la ejecucion"""
         with self.condicion:
             self._sesion_con_fin = sesion
 
@@ -241,7 +242,7 @@ class Ejecucion:
     # conexion
 
     def adjuntar(self, sesion):
-        """Asocia la conexión del cliente; la conexión anterior, si hay, deja de recibir resultados."""
+        """Asocia la conexion del cliente, la anterior (si habia) deja de recibir resultados"""
         with self.condicion:
             self._comprobar_abierta()
             anterior, self.sesion = self.sesion, sesion
@@ -251,7 +252,7 @@ class Ejecucion:
                 anterior.marcar_rota()
 
     def desadjuntar(self, sesion):
-        """Suelta la conexión si sigue siendo la vigente; devuelve si lo era."""
+        """Suelta la conexion si sigue siendo la vigente. Devuelve si lo era."""
         with self.condicion:
             if self.sesion is not sesion:
                 return False
@@ -286,12 +287,12 @@ class Ejecucion:
         return False
 
     def abandonar(self):
-        """El cliente no volverá: anota ABANDONADA y borra los logs (con sus resultados)."""
+        """El cliente no vuelve: anota ABANDONADA y borra los logs (con los resultados)"""
         return self._cerrar(_ABANDONADA)
 
 
 class RegistroEjecuciones:
-    """Ejecuciones del gateway, recuperadas del disco al crearse el registro."""
+    """Ejecuciones del gateway, se recuperan del disco al crear el registro"""
 
     def __init__(self, directorio, entradas_esperadas, ventana):
         self.ventana = ventana
@@ -305,7 +306,7 @@ class RegistroEjecuciones:
         self._recuperar()
 
     def _recuperar(self):
-        """Reconstruye las ejecuciones en curso. Se hace antes de aceptar conexiones y de recibir resultados."""
+        """Reconstruye las ejecuciones en curso. Se hace antes de aceptar conexiones y de recibir resultados"""
         con_control = set()
         for id_ejecucion, registros in self.control.recuperar():
             con_control.add(id_ejecucion)
@@ -329,7 +330,7 @@ class RegistroEjecuciones:
             LOG.info("Ejecución %s recuperada: %d lotes, EOF=%s, %d resultados, completa=%s",
                      id_ejecucion, ejecucion.lotes_procesados, ejecucion.eof_recibido,
                      ejecucion.cantidad_resultados, ejecucion.completa)
-        # Logs de resultados cuya ejecución ya no tiene control (caída entre un cierre y el otro)
+        # Logs de resultados cuya ejecución ya no tiene control (se cayo entre un cierre y el otro)
         for id_ejecucion in self.resultados.en_curso():
             if id_ejecucion not in con_control and not self.resultados.esta_cerrada(id_ejecucion):
                 self.resultados.cerrar_ejecucion(id_ejecucion)
@@ -357,7 +358,7 @@ class RegistroEjecuciones:
         return iniciada, terminada
 
     def crear(self):
-        """Nueva ejecución con id asignado por el gateway; queda anotada antes de informarla."""
+        """Ejecucion nueva con id asignado por el gateway, queda anotada antes de avisarle al cliente"""
         ejecucion = Ejecucion(self, str(uuid.uuid4()))
         ejecucion._escribir_control(_INICIO)
         with self._lock:
@@ -367,19 +368,19 @@ class RegistroEjecuciones:
         return ejecucion
 
     def obtener(self, id_ejecucion):
-        """La ejecución en curso o None si es desconocida, terminó o fue abandonada."""
+        """La ejecucion en curso, o None si no la conoce, termino o fue abandonada"""
         with self._lock:
             return self._ejecuciones.get(id_ejecucion)
 
     def cerrar_logs(self, id_ejecucion):
-        """Registra la ejecución como cerrada y borra sus logs; admite repetirse tras una caída."""
+        """Registra la ejecucion como cerrada y borra sus logs. Se puede repetir si se cayo en el medio"""
         with self._lock:
             self._ejecuciones.pop(id_ejecucion, None)
             self.resultados.cerrar_ejecucion(id_ejecucion)
             self.control.cerrar_ejecucion(id_ejecucion)
 
     def cerrar_sesiones(self):
-        """Despierta a los emisores cuando el gateway se detiene; el estado queda en disco."""
+        """Despierta a los emisores cuando el gateway se detiene, el estado queda en disco"""
         with self._lock:
             ejecuciones = tuple(self._ejecuciones.values())
         for ejecucion in ejecuciones:

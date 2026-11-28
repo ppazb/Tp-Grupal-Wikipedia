@@ -11,7 +11,7 @@ ENTRADA_RESULTADOS = "q3"
 TIPO_PARES = 2  # registro del WAL: los pares (palabra, idioma) que eran nuevos, sin identidad de lote
 MAX_BYTES_REGISTRO = 1 << 28
 
-# Estado de cada palabra: en qué idiomas apareció y si ya se envió como resultado
+# estado de cada palabra: en que idiomas aparecio y si ya se envio como resultado
 _EN, _FR, _ENVIADA = 1, 2, 4
 _AMBOS = _EN | _FR
 _BIT_IDIOMA = {Idioma.INGLES: _EN, Idioma.FRANCES: _FR}
@@ -19,18 +19,18 @@ _BIT_IDIOMA = {Idioma.INGLES: _EN, Idioma.FRANCES: _FR}
 
 class IntersectionQ3(WorkerBase):
     """
-    Palabras presentes tanto en artículos en inglés como en francés.
+    Palabras que aparecen tanto en articulos en ingles como en frances.
 
     Recibe pares (palabra, idioma). Las ocurrencias de una misma palabra llegan siempre a
-    la misma instancia (afinidad por palabra), así que cada instancia solo guarda su porción
-    del vocabulario y la unión de sus resultados es la intersección completa.
-    Una palabra se publica en cuanto se ve en ambos idiomas y no se vuelve a enviar.
+    la misma instancia (afinidad por palabra), asi que cada instancia guarda solo su parte
+    del vocabulario y la union de sus resultados es la interseccion completa.
+    Una palabra se publica apenas se ve en los dos idiomas y no se vuelve a mandar.
 
-    Los resultados de un lote se publican al terminar de procesarlo, así dependen solo del
-    estado persistido y del lote. El WAL guarda únicamente los pares que cambiaron el estado,
-    sin identidad de lote y solo si hubo alguno: el estado se combina con un OR de bits, así que
+    Los resultados de un lote se publican al terminar de procesarlo, asi dependen solo del
+    estado persistido y del lote. El WAL guarda unicamente los pares que cambiaron el estado,
+    sin identidad de lote y solo si hubo alguno: el estado se combina con un OR de bits, asi que
     reaplicar un par no cambia nada y el WAL crece con el vocabulario, no con los lotes.
-    La deduplicación vive solo en memoria.
+    La dedup vive solo en memoria
     """
 
     def __init__(self, ruta_configuracion: str, directorio_wal: str = None):
@@ -54,7 +54,7 @@ class IntersectionQ3(WorkerBase):
                 lector.finalizar()
 
     def _agregar_par(self, id_ejecucion: str, palabra: str, idioma: Idioma):
-        """Anota el par en el estado. Devuelve None si no aportaba nada; si no, si completó la palabra."""
+        """Anota el par en el estado. Devuelve None si no aportaba nada, y si aportaba, si completo la palabra"""
         estado_palabras = self._estados.setdefault(id_ejecucion, {})
         estado = estado_palabras.get(palabra, 0)
         bit = _BIT_IDIOMA[idioma]
@@ -74,8 +74,8 @@ class IntersectionQ3(WorkerBase):
         if self._wals.esta_cerrada(id_ejecucion) or self._dedup.es_duplicado(entrega):
             return
 
-        pares_nuevos = []   # los que cambiaron el estado: es lo que guarda el WAL
-        resultados = []     # palabras que con este lote quedaron en ambos idiomas
+        pares_nuevos = [] # los que cambiaron el estado, es lo que guarda el WAL
+        resultados = []  # palabras que con este lote quedaron en los dos idiomas
         for registro in datos.contenido.registros:
             self.comprobar_detencion()
             completa = self._agregar_par(id_ejecucion, registro.palabra, registro.idioma)
@@ -84,14 +84,14 @@ class IntersectionQ3(WorkerBase):
                 if completa:
                     resultados.append(Palabra(registro.palabra))
 
-        # Se publica antes de persistir: una palabra nunca queda como enviada en el WAL sin publicarse.
+        # publico antes de persistir: una palabra nunca queda como enviada en el WAL sin haberse publicado
         self._publicar_resultados(id_ejecucion, resultados)
         if pares_nuevos:
             self._wals.agregar(id_ejecucion, _codificar_pares(pares_nuevos))
         self._dedup.registrar(entrega)
 
     def _publicar_resultados(self, id_ejecucion: str, palabras: list) -> None:
-        """Publica las palabras en tantos mensajes como haga falta para respetar el tamaño máximo."""
+        """Publica las palabras en tantos mensajes como hagan falta para no pasar el tamaño maximo"""
         entrada = Entrada(id_ejecucion, ENTRADA_RESULTADOS)
         pendientes = []
         presupuesto = self.middleware.crear_presupuesto_lote(entrada, Esquema.PALABRA)

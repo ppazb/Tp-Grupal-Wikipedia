@@ -9,7 +9,7 @@ SECCIONES_BIOGRAFICAS = frozenset({"biography", "biographie"})
 
 
 def _es_biografico(secciones, comprobar_detencion) -> bool:
-    """Indica si alguna sección es 'biography' o 'biographie'."""
+    """Dice si alguna seccion es 'biography' o 'biographie'"""
     for seccion in secciones:
         comprobar_detencion()
         if seccion.strip().lower() in SECCIONES_BIOGRAFICAS:
@@ -19,13 +19,13 @@ def _es_biografico(secciones, comprobar_detencion) -> bool:
 
 class FilterBioQ2(WorkerBase):
     """
-    Filtra los artículos que tienen una sección biography/biographie
-    y emite la solicitud (nombre, url, url_imagen) de descargar la imagen.
+    Filtra los articulos que tienen una seccion biography/biographie
+    y manda la solicitud (nombre, url, url_imagen) para descargar la imagen.
 
-    No tiene estado de negocio, así que no guarda registros por lote: reprocesar tras una
-    caída es seguro porque el publicador saltea las salidas ya confirmadas. La deduplicación
-    en memoria solo evita repetir consultas a la API de imágenes mientras el proceso vive.
-    El WAL solo registra qué ejecuciones ya se cerraron.
+    No tiene estado de negocio, asi que no guarda registros por lote: reprocesar despues de
+    una caida es seguro pq el publicador saltea las salidas que ya estaban confirmadas.
+    La dedup en memoria solo evita repetir consultas a la API de imagenes mientras el proceso vive.
+    El WAL solo anota que ejecuciones ya cerraron
     """
 
     def __init__(self, ruta_configuracion: str, directorio_wal: str = None):
