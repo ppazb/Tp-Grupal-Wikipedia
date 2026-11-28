@@ -157,7 +157,8 @@ def decodificar_datos(cuerpo: bytes, *, comprobar_detencion=None) -> tuple[int, 
 # Contenido de un resultado: | texto nombre de la entrada | u16 esquema | u32 cantidad | registros |
 # Es un lote del protocolo interno tal cual salió del ultimo worker, asi no lo reenvio registro por registro
 # esto es lo que el gateway guarda en disco, la secuencia se la pone recien al enviarlo
-# si no entra en max_bytes tira ErrorSerializacion (ValueError)def codificar_resultado(nombre_entrada: str, lote, max_bytes: int, *, comprobar_detencion=None) -> bytes:
+# si no entra en max_bytes tira ErrorSerializacion (ValueError)
+def codificar_resultado(nombre_entrada: str, lote, max_bytes: int, *, comprobar_detencion=None) -> bytes:
     escritor = EscritorBinario(max_bytes, comprobar_detencion=comprobar_detencion)
     escritor.texto(nombre_entrada)
     escribir_lote(escritor, lote)
