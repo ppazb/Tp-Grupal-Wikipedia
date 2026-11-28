@@ -7,26 +7,31 @@ from src.workers.deduplicacion import DedupPorOrigen
 from src.workers.registro_wal import codificar, decodificar, entrega_de
 from src.workers.wal_ejecuciones import WalsPorEjecucion
 from src.common.protocol.dto import Datos, Entrada
-from src.common.protocol.primitivas import BYTES_U64
+from src.common.protocol.primitivas import BYTES_U8, BYTES_U64, EscritorBinario, LectorBinario
 from src.common.protocol.registros import Esquema, Lote, CantidadPalabras, ResumenHistorico
 
 logger = logging.getLogger(__name__)
 
 ENTRADA = "cantidades_historicas"
 TIPO_LOTE = 1  # registro del WAL: identidad del lote + suma + cantidad de artículos
+TIPO_FOTO = 2  # registro del WAL: suma + artículos + ventanas de deduplicación
+REGISTROS_POR_FOTO = 10_000  # cada tantos lotes el WAL se reemplaza por una foto
+MAX_BYTES_FOTO = 1 << 28
 
 
 class AverageQ5Worker(WorkerBase):
     """Calcula la suma y cantidad de artículos históricos (<= 2020) para determinar el promedio.
 
-    Cada lote procesado se agrega al WAL de su ejecución; al arrancar, el estado y la
-    deduplicación se reconstruyen reaplicando esos registros.
+    Cada lote procesado se agrega al WAL de su ejecución y cada REGISTROS_POR_FOTO lotes el
+    WAL se reemplaza por una foto (suma, artículos y ventanas de deduplicación). Al arrancar,
+    el estado se reconstruye desde la foto y los lotes posteriores.
     """
 
     def __init__(self, ruta_configuracion: str, directorio_wal: str = None):
         super().__init__(ruta_configuracion)
         # Diccionario aislado por ejecución para soporte multi-client concurrente
         self._acumuladores: Dict[str, Dict[str, int]] = {}
+        self._desde_foto: Dict[str, int] = {}  # lotes escritos desde la última foto, por ejecución
         self.registrar_limpieza(self._acumuladores.clear)
         self._dedup = DedupPorOrigen(self.configuracion.limites.ventana_lotes)
         self._wals = WalsPorEjecucion(directorio_wal)
@@ -36,16 +41,36 @@ class AverageQ5Worker(WorkerBase):
     def _recuperar(self) -> None:
         for id_ejecucion, registros in self._wals.recuperar():
             for datos in registros:
+                if LectorBinario(datos).entero(BYTES_U8) == TIPO_FOTO:
+                    lector = LectorBinario(datos)
+                    lector.entero(BYTES_U8)
+                    suma, articulos = lector.entero(BYTES_U64), lector.entero(BYTES_U64)
+                    blob = lector.bloque()
+                    lector.finalizar()
+                    self._acumuladores[id_ejecucion] = {"suma": suma, "articulos": articulos}
+                    self._dedup.restaurar(id_ejecucion, blob)
+                    self._desde_foto[id_ejecucion] = 0
+                    continue
                 _, identidad, lector = decodificar(datos)
                 suma, articulos = lector.entero(BYTES_U64), lector.entero(BYTES_U64)
                 lector.finalizar()
                 self._sumar(id_ejecucion, suma, articulos)
                 self._dedup.registrar(entrega_de(Entrada(id_ejecucion, ENTRADA), identidad))
+                self._desde_foto[id_ejecucion] = self._desde_foto.get(id_ejecucion, 0) + 1
 
     def _sumar(self, id_ejecucion: str, suma: int, articulos: int) -> None:
         totales = self._acumuladores.setdefault(id_ejecucion, {"suma": 0, "articulos": 0})
         totales["suma"] += suma
         totales["articulos"] += articulos
+
+    def _foto(self, id_ejecucion: str) -> bytes:
+        totales = self._acumuladores[id_ejecucion]
+        escritor = EscritorBinario(MAX_BYTES_FOTO)
+        escritor.entero(TIPO_FOTO, BYTES_U8)
+        escritor.entero(totales["suma"], BYTES_U64)
+        escritor.entero(totales["articulos"], BYTES_U64)
+        escritor.binario(self._dedup.serializar(id_ejecucion))
+        return escritor.resultado()
 
     def procesar(self, datos: Datos) -> None:
         id_ejecucion = datos.entrada.id_ejecucion
@@ -68,6 +93,10 @@ class AverageQ5Worker(WorkerBase):
         )))
         self._sumar(id_ejecucion, subtotal_palabras, articulos_lote)
         self._dedup.registrar(entrega)
+        self._desde_foto[id_ejecucion] = self._desde_foto.get(id_ejecucion, 0) + 1
+        if self._desde_foto[id_ejecucion] >= REGISTROS_POR_FOTO:
+            self._wals.reemplazar(id_ejecucion, [self._foto(id_ejecucion)])
+            self._desde_foto[id_ejecucion] = 0
 
         logger.debug(
             "q5_average: lote de %d artículos para '%s'. Acumulado: %d palabras en %d artículos",
@@ -100,4 +129,5 @@ class AverageQ5Worker(WorkerBase):
 
         self._wals.cerrar_ejecucion(id_ejecucion)
         self._acumuladores.pop(id_ejecucion, None)
+        self._desde_foto.pop(id_ejecucion, None)
         self._dedup.cerrar_ejecucion(id_ejecucion)

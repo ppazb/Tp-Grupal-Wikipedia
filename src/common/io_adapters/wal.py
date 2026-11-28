@@ -9,20 +9,20 @@ _BYTES_CABECERA = _BYTES_LARGO + _BYTES_CRC
 
 
 def _crc(bytes_largo, datos):
-    # cubre el largo pq crc de 0 es 0, y queremos que el crc de un registro vacío no sea 0
+    """Calcula el CRC32 de los bytes de largo y datos"""
     return zlib.crc32(bytes_largo + datos)
 
 
 def _empaquetar(datos):
-    #crea la cabecera de largo y crc, y la concatena con los datos
+    """crea la cabecera de largo y crc, y la concatena con los datos"""
     bytes_largo = len(datos).to_bytes(_BYTES_LARGO, 'big')
     bytes_crc = _crc(bytes_largo, datos).to_bytes(_BYTES_CRC, 'big')
     return bytes_largo + bytes_crc + datos
 
 
 def _leer_registros(archivo):
-    # Recorre los registros validos de principio a fin, de a uno (sin cargarlos todos).
-    # Entrega (registro, posicion donde termina) y se detiene en el primer registro roto.
+    """Recorre los registros validos de principio a fin, de a uno (sin cargarlos todos).
+    Entrega (registro, posicion donde termina) y se detiene en el primer registro roto."""
 
     while True:
         cabecera = archivo.read(_BYTES_CABECERA)

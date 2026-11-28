@@ -1,5 +1,8 @@
 """Consolidación por ejecución mediante ordenación externa y fusiones de dos vías."""
 
+import os
+import shutil
+import tempfile
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from itertools import groupby
@@ -49,7 +52,13 @@ class ConsolidadorFrecuencias:
         self._clave_ordenacion = cmp_to_key(self._comparar_aportes) if comprobar_detencion else None
         self._bytes_clave = getsizeof(self._clave_ordenacion) if self._clave_ordenacion else 0
         self._presupuesto = presupuesto_memoria_bytes
-        self._temporal = TemporaryDirectory(prefix='q4-conteos-', dir=directorio_temporal)
+        # Un SIGKILL no ejecuta la limpieza y el contenedor revive con el mismo /tmp: se borran
+        # los directorios de arranques anteriores (su contenido se reconstruye desde el WAL).
+        base = directorio_temporal or tempfile.gettempdir()
+        for nombre in os.listdir(base):
+            if nombre.startswith('q4-conteos-'):
+                shutil.rmtree(os.path.join(base, nombre), ignore_errors=True)
+        self._temporal = TemporaryDirectory(prefix='q4-conteos-', dir=base)
         self._directorio = Path(self._temporal.name)
         self._ejecuciones: dict[str, _Ejecucion] = {}
         self._buffer: list[tuple[str, str, int]] = []

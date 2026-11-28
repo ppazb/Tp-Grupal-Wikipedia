@@ -5,14 +5,14 @@ from ...common.protocol.registros import Articulo, Idioma
 IDIOMAS = {"en": Idioma.INGLES, "fr": Idioma.FRANCES}
 
 def _texto_requerido(valor, campo, indice):
-    """Construcción de artículos a partir de las filas crudas que envía el cliente."""
+    """Arma los articulos a partir de las filas crudas que manda el cliente"""
     if not isinstance(valor, str) or not valor.strip():
         raise ValueError(f"El campo {campo} de la fila {indice} está vacío")
     return valor
 
 
 def articulo_desde_fila(fila, indice):
-    """Arma un Articulo desde una fila decodificada (todos los campos son texto; vacío = nulo)."""
+    """Arma un Articulo desde una fila decodificada (todos los campos son texto, vacio = nulo)"""
     idioma = fila["in_language"]
     if idioma not in IDIOMAS:
         raise ValueError(f"Idioma no admitido en la fila {indice}: {idioma!r}")

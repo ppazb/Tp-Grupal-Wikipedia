@@ -1,18 +1,15 @@
 from src.workers.base_worker import WorkerBase
 from src.workers.deduplicacion import DedupPorOrigen
-from src.workers.registro_wal import codificar, decodificar, entrega_de
 from src.workers.wal_ejecuciones import WalsPorEjecucion
 from src.common.protocol.dto import Datos, Entrada
 from src.common.protocol.registros import Esquema, Lote, SolicitudImagen
 
 
 SECCIONES_BIOGRAFICAS = frozenset({"biography", "biographie"})
-ENTRADA = "historicos_q2"
-TIPO_LOTE = 1  # registro del WAL: solo la identidad del lote
 
 
 def _es_biografico(secciones, comprobar_detencion) -> bool:
-    """Indica si alguna sección es 'biography' o 'biographie'."""
+    """Dice si alguna seccion es 'biography' o 'biographie'"""
     for seccion in secciones:
         comprobar_detencion()
         if seccion.strip().lower() in SECCIONES_BIOGRAFICAS:
@@ -22,11 +19,13 @@ def _es_biografico(secciones, comprobar_detencion) -> bool:
 
 class FilterBioQ2(WorkerBase):
     """
-    Filtra los artículos que tienen una sección biography/biographie
-    y emite la solicitud (nombre, url, url_imagen) de descargar la imagen.
+    Filtra los articulos que tienen una seccion biography/biographie
+    y manda la solicitud (nombre, url, url_imagen) para descargar la imagen.
 
-    Descarta los lotes repetidos para que un duplicado no dispare otra consulta a la API
-    de imágenes. Recuerda en su WAL solo la identidad de cada lote procesado.
+    No tiene estado de negocio, asi que no guarda registros por lote: reprocesar despues de
+    una caida es seguro pq el publicador saltea las salidas que ya estaban confirmadas.
+    La dedup en memoria solo evita repetir consultas a la API de imagenes mientras el proceso vive.
+    El WAL solo anota que ejecuciones ya cerraron
     """
 
     def __init__(self, ruta_configuracion: str, directorio_wal: str = None):
@@ -34,11 +33,6 @@ class FilterBioQ2(WorkerBase):
         self._dedup = DedupPorOrigen(self.configuracion.limites.ventana_lotes)
         self._wals = WalsPorEjecucion(directorio_wal)
         self.registrar_limpieza(self._wals.cerrar)
-        for id_ejecucion, registros in self._wals.recuperar():
-            for datos in registros:
-                _, identidad, lector = decodificar(datos)
-                lector.finalizar()
-                self._dedup.registrar(entrega_de(Entrada(id_ejecucion, ENTRADA), identidad))
 
     def procesar(self, datos: Datos) -> None:
         id_ejecucion = datos.entrada.id_ejecucion
@@ -58,7 +52,6 @@ class FilterBioQ2(WorkerBase):
             lote = Lote(Esquema.SOLICITUD_IMAGEN, tuple(solicitudes))
             self.middleware.publicar(self.envio("q2_image_downloader", Datos(entrada, lote)))
 
-        self._wals.agregar(id_ejecucion, codificar(TIPO_LOTE, entrega))
         self._dedup.registrar(entrega)
 
     def al_finalizar(self, entrada: Entrada) -> None:

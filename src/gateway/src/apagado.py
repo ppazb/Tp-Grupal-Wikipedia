@@ -1,4 +1,4 @@
-"""Distribuye una solicitud de detención a los hilos y sus esperas de RabbitMQ."""
+"""Reparte el pedido de detencion a los hilos y a sus esperas de RabbitMQ"""
 
 from contextlib import contextmanager
 import socket
@@ -6,7 +6,7 @@ import threading
 
 
 class _AvisoHilo:
-    """Descriptor exclusivo de un hilo; no instala manejadores de señales."""
+    """Descriptor propio de un hilo, no instala handlers de señales"""
 
     def __init__(self, detener):
         self._detener = detener
@@ -26,7 +26,7 @@ class _AvisoHilo:
             if self._escritura.send(b'\0') != 1:
                 raise OSError('No se pudo notificar el apagado del hilo')
         except BlockingIOError:
-            pass  # El descriptor lleno ya tiene un aviso pendiente.
+            pass  # si el descriptor esta lleno ya tiene un aviso pendiente
 
     def consumir_avisos(self):
         while True:
@@ -42,10 +42,11 @@ class _AvisoHilo:
 
 
 class DetencionGateway:
-    """Comparte el estado de detención y despierta un descriptor por conexión AMQP.
+    """
+    Comparte el estado de detencion y despierta un descriptor por cada conexion AMQP.
 
-    set() se invoca fuera del manejador de señal. El registro y cierre de avisos
-    se sincronizan para no escribir sobre un descriptor que otro hilo cerró.
+    set() se llama fuera del handler de la señal. El registro y cierre de avisos se
+    sincronizan para no escribir sobre un descriptor que otro hilo ya cerro
     """
 
     def __init__(self):

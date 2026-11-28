@@ -54,11 +54,12 @@ class _LoteFragmentos:
 
 class ImageDownloaderQ2(WorkerBase):
     """
-    Descarga la imagen de cada artículo biográfico y la envía al gateway en fragmentos,
-    para respetar limites.max_bytes_por_mensaje. Un artículo sin imagen se informa igual,
-    con un único fragmento vacío (total_bytes = 0). Reintenta errores temporales
-    hasta el tope de reintentos de descargas_http (IMAGE_MAX_RETRIES) o hasta recibir una solicitud de
-    apagado; si se agota, el artículo se publica sin imagen, igual que en la referencia serial. Omite HTTP 404/410.
+    Descarga la imagen de cada articulo biografico y la manda al gateway en fragmentos,
+    para respetar limites.max_bytes_por_mensaje. Un articulo sin imagen se informa igual,
+    con un unico fragmento vacio (total_bytes = 0). Reintenta los errores temporales hasta
+    el tope de descargas_http (IMAGE_MAX_RETRIES) o hasta que pidan apagar. Si se agotan
+    los reintentos el articulo se publica sin imagen, igual que en la referencia serial.
+    Los HTTP 404/410 se omiten
     """
 
     def __init__(self, ruta_configuracion):
@@ -89,7 +90,7 @@ class ImageDownloaderQ2(WorkerBase):
         lote.publicar()
 
     def _descargar(self, url_imagen: str):
-        """Descarga con ritmo acotado; solo omite imágenes inexistentes o eliminadas."""
+        """Descarga con ritmo limitado, solo omite las imagenes que no existen o fueron eliminadas"""
         try:
             return self._descargador.descargar(self._sesion, url_imagen, TIMEOUT_SEGUNDOS, self._leer_imagen)
         except DescargaAgotada as error:
@@ -111,7 +112,7 @@ class ImageDownloaderQ2(WorkerBase):
         return bytes(imagen)
 
     def _publicar_imagen(self, lote, solicitud, imagen: bytes) -> None:
-        """Agrega los fragmentos de la imagen al lote en armado, publicándolo cuando se llena."""
+        """Agrega los fragmentos de la imagen al lote que se esta armando y lo publica cuando se llena"""
 
         # Determinístico: si el lote se reentrega, el cliente reconoce la misma imagen
         id_transferencia = hashlib.sha1(solicitud.url.encode("utf-8")).hexdigest()
@@ -127,6 +128,6 @@ class ImageDownloaderQ2(WorkerBase):
             ))
 
     def al_finalizar(self, entrada: Entrada) -> None:
-        """Indica al gateway (EOF) de la Query 2."""
+        """Le avisa al gateway (EOF) de la Query 2"""
 
         self.middleware.finalizar_entrada(GRUPO_RESULTADOS, Entrada(entrada.id_ejecucion, ENTRADA_RESULTADOS))

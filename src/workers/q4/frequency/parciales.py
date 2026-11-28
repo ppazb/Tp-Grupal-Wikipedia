@@ -55,6 +55,28 @@ class EmisorParciales:
                 raise ValueError('El registro no cabe en un parcial vacío')
         self._presupuestos[id_ejecucion] = presupuesto
 
+    def conteos(self, id_ejecucion: str) -> tuple:
+        """Conteos actuales de la ejecución, en orden alfabético."""
+        self._validar_disponible()
+        return tuple(self._acumulador.iterar_conteos(id_ejecucion))
+
+    def restaurar(self, id_ejecucion: str, conteos) -> None:
+        """Reconstruye el estado de la ejecución sin emitir.
+
+        El tamaño de cada registro de salida depende solo de la palabra (las cantidades tienen
+        ancho fijo), así que el presupuesto queda igual que antes de la foto.
+        """
+        self._validar_disponible()
+        self._acumulador.liberar_ejecucion(id_ejecucion)
+        self._presupuestos.pop(id_ejecucion, None)
+        for conteo in conteos:
+            presupuesto = self._presupuestos.get(id_ejecucion)
+            if presupuesto is None:
+                presupuesto = self._presupuestos[id_ejecucion] = self._crear_presupuesto(id_ejecucion)
+            if not presupuesto.admitir(ConteoPalabra(conteo.palabra, 1)):
+                raise ValueError('La foto no cabe en un parcial')
+            self._acumulador.fijar(id_ejecucion, conteo.palabra, conteo.cantidad)
+
     def finalizar_entrada(self, id_ejecucion: str) -> None:
         """Emite el resto antes del EOF; una entrada vacía no produce lotes.
 

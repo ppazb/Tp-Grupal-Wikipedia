@@ -125,6 +125,9 @@ services:
     build:
       context: .
       dockerfile: src/client/Dockerfile
+    # corre con el uid del host para que lo que escribe en ./output pueda borrarse sin sudo
+    # (si el uid no es 1000: export UID GID=$(id -g) antes de levantar)
+    user: "${UID:-1000}:${GID:-1000}"
     networks:
       - wiki_net
     volumes:

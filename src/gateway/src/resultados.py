@@ -2,7 +2,6 @@
 import logging
 import socket
 import threading
-import time
 
 from ...common.external_protocol import TipoFrame, codificar_resultado, empaquetar_resultado, enviar_frame
 from ...common.protocol.primitivas import BYTES_U64
@@ -10,7 +9,7 @@ from ...workers.base_worker import Worker
 
 LOG = logging.getLogger('gateway')
 
-# Recibo resultados desde los workers, los guardo en disco y un emisor por conexión los entrega al cliente
+# Recibo los resultados de los workers, los guardo en disco y un emisor por conexion se los entrega al cliente
 
 class SesionCliente:
     """Conexión de un cliente. Los hilos del cliente y del emisor comparten el socket,
@@ -59,13 +58,19 @@ class SesionCliente:
 
 
 def emitir_resultados(ejecucion, sesion, ultima_secuencia):
-    """Envía por la sesión los resultados de la ejecución desde la secuencia siguiente a ultima_secuencia.
+    """
+    Manda por la sesion los resultados de la ejecucion desde la secuencia siguiente a ultima_secuencia.
 
-    Espera en la condición de la ejecución (sin polling) a que haya un resultado nuevo, la ejecución
-    se complete o la conexión se rompa. Con el cursor al final de la ejecución completa envía FIN,
-    lo anota y borra los logs. Termina al romperse la sesión o cerrarse la ejecución.
+    Espera en la condicion de la ejecucion (sin polling) a que haya un resultado nuevo, que la ejecucion
+    se complete o que se rompa la conexion. Si el cursor llego al final de una ejecucion completa manda
+    FIN y termina: los logs se borran cuando el cliente confirma el FIN con un ACK (eso lo atiende el gateway).
+    Tambien termina si se rompe la sesion o se cierra la ejecucion
     """
     cursor = ultima_secuencia
+    with ejecucion.condicion:
+        if cursor + 1 < ejecucion.base:
+            raise ValueError(
+                f"El cliente pidió desde la secuencia {cursor + 1} pero ya confirmó hasta {ejecucion.base - 1}")
     while True:
         with ejecucion.condicion:
             ejecucion.condicion.wait_for(
@@ -79,10 +84,9 @@ def emitir_resultados(ejecucion, sesion, ultima_secuencia):
 
         try:
             if not hay_resultado:
+                # se anota antes de mandar pq el ACK del cliente puede llegar enseguida
+                ejecucion.marcar_fin_enviado(sesion)
                 sesion.enviar(TipoFrame.FIN, b"")
-                if ejecucion.finalizar():
-                    LOG.info("Ejecución %s: resultados entregados al cliente. Ejecución de inicio a fin: %.1f s",
-                             ejecucion.id, time.monotonic() - ejecucion.inicio)
                 return
             cursor += 1
             sesion.enviar(TipoFrame.RESULTADO, empaquetar_resultado(cursor, contenido))
@@ -93,10 +97,11 @@ def emitir_resultados(ejecucion, sesion, ultima_secuencia):
 
 
 class ReceptorResultados(Worker):
-    """Consume los resultados del grupo del gateway y los guarda en el log de su ejecución.
+    """
+    Consume los resultados del grupo del gateway y los guarda en el log de su ejecucion.
 
-    No le escribe al socket: cada lote aceptado se persiste con fsync y recién después se confirma
-    al broker. Un emisor por conexión (emitir_resultados) los entrega al cliente.
+    No le escribe al socket: cada lote aceptado se persiste con fsync y recien despues se confirma
+    al broker. Un emisor por conexion (emitir_resultados) se los entrega al cliente
     """
 
     def __init__(self, middleware, registro, max_bytes):

@@ -1,12 +1,12 @@
 """
-Un WAL por ejecución en curso, más un registro de las ejecuciones ya cerradas.
+Un WAL por cada ejecucion en curso, y un registro aparte con las que ya cerraron.
 
-Disco:  
+En disco:
 
-<WAL_DIR>/<id_ejecucion en hexadecimal>.log   registros de la ejecución (se borra al cerrarla)
-<WAL_DIR>/cerradas.log         un id_ejecucion por registro (se conserva)
+<WAL_DIR>/<id_ejecucion en hexa>.log  -> registros de la ejecucion (se borra al cerrarla)
+<WAL_DIR>/cerradas.log  -> un id_ejecucion por registro (este se queda)
 
-Cada réplica debe tener su propio directorio (volumen propio, no compartido).
+Cada replica tiene que tener su propio directorio (volumen propio, no compartido).
 """
 
 import os
@@ -30,7 +30,7 @@ class WalsPorEjecucion:
         return os.path.join(self._directorio, id_ejecucion.encode("utf-8").hex() + EXTENSION)
 
     def _buscar_en_curso(self):
-        """Ejecuciones con WAL en disco; borra las ya cerradas (caída antes del borrado)."""
+        """Ejecuciones con WAL en disco. Borra las que ya estaban cerradas (se cayo antes de borrarlas)"""
         en_curso = []
         for nombre in sorted(os.listdir(self._directorio)):
             if not nombre.endswith(EXTENSION) or nombre == ARCHIVO_CERRADAS:
@@ -59,7 +59,7 @@ class WalsPorEjecucion:
         return self._wal_de(id_ejecucion).agregar(datos)
 
     def iterar_con_posiciones(self, id_ejecucion):
-        """Como iterar(), pero entrega (registro, posicion) para releer después con leer_en()."""
+        """Como iterar() pero entrega (registro, posicion) para releerlo despues con leer_en()"""
         if id_ejecucion not in self._wals and not os.path.exists(self._ruta(id_ejecucion)):
             return iter(())
         return self._wal_de(id_ejecucion).iterar_con_posiciones()
@@ -73,8 +73,12 @@ class WalsPorEjecucion:
             return iter(())
         return self._wal_de(id_ejecucion).iterar()
 
+    def reemplazar(self, id_ejecucion, registros):
+        """Reemplaza el WAL de la ejecucion por los registros dados (la foto), de forma atomica"""
+        self._wal_de(id_ejecucion).reemplazar(registros)
+
     def cerrar_ejecucion(self, id_ejecucion):
-        """Marca la ejecución como cerrada y borra su WAL (en ese orden)."""
+        """Marca la ejecucion como cerrada y despues borra su WAL (en ese orden)"""
         self._cerradas_wal.agregar(id_ejecucion.encode("utf-8"))
         self._cerradas.add(id_ejecucion)
         wal = self._wals.pop(id_ejecucion, None)

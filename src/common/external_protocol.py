@@ -6,12 +6,11 @@ from .protocol.primitivas import BYTES_U8, BYTES_U16, BYTES_U32, BYTES_U64, Escr
 from .protocol.registros import Esquema
 from .protocol.serializer import escribir_lote, leer_lote
 
-# El nombre se captura antes de que los parámetros `socket` lo oculten en las funciones de abajo
 _TIMEOUT = socket.timeout
 
-# Campos de una fila cruda, en el orden en que viajan; todos son textos (None se toma como "").
-# Los campos struct del Parquet (image, in_language) llegan ya aplanados.
-# "sections" es la excepción: viaja como lista de textos (CAMPOS_LISTA).
+# campos de una fila cruda, en el orden en que viajan. Todos son textos (None se toma como "")
+# los structs del Parquet (image, in_language) llegan ya aplanados
+# "sections" es la excepcion: viaja como lista de textos (CAMPOS_LISTA)
 CAMPOS_FILA = (
     "abstract", "date_modified", "image_content_url", "in_language", "name", "sections", "url",
 )
@@ -94,8 +93,8 @@ def recibir_exactamente(socket: socket.socket,cantidad: int,*,permitir_cierre: b
     return bytes(partes)
 
 
-# Filas de un lote: | u32 cantidad de filas | por fila, un campo de CAMPOS_FILA cada uno |
-# Un campo de texto es un texto u32-prefijado; un campo de CAMPOS_LISTA es | u32 cantidad | N textos u32-prefijados |
+# filas de un lote: | u32 cantidad de filas | por fila, un campo de CAMPOS_FILA cada uno |
+# un campo de texto es un texto con prefijo u32, y uno de CAMPOS_LISTA es | u32 cantidad | N textos con prefijo u32 |
 def _escribir_filas(escritor, filas) -> None:
     escritor.entero(len(filas), BYTES_U32)
 
@@ -109,7 +108,7 @@ def _escribir_filas(escritor, filas) -> None:
                 escritor.texto(fila[campo])
 
 
-# Cuerpo de las filas sin número de lote. Eleva ErrorSerializacion (ValueError) si no entra en max_bytes.
+# cuerpo de las filas sin el numero de lote. Si no entra en max_bytes tira ErrorSerializacion (ValueError)
 def codificar_filas(filas, max_bytes: int, *, comprobar_detencion=None) -> bytes:
     escritor = EscritorBinario(max_bytes, comprobar_detencion=comprobar_detencion)
     _escribir_filas(escritor, filas)
@@ -156,9 +155,9 @@ def decodificar_datos(cuerpo: bytes, *, comprobar_detencion=None) -> tuple[int, 
 
 
 # Contenido de un resultado: | texto nombre de la entrada | u16 esquema | u32 cantidad | registros |
-# Es un lote del protocolo interno tal cual salió del último worker, para no reenviar registro por registro.
-# Es lo que el gateway guarda en disco; la secuencia se antepone recién al enviarlo.
-# Eleva ErrorSerializacion (ValueError) si no entra en max_bytes.
+# Es un lote del protocolo interno tal cual salió del ultimo worker, asi no lo reenvio registro por registro
+# esto es lo que el gateway guarda en disco, la secuencia se la pone recien al enviarlo
+# si no entra en max_bytes tira ErrorSerializacion (ValueError)
 def codificar_resultado(nombre_entrada: str, lote, max_bytes: int, *, comprobar_detencion=None) -> bytes:
     escritor = EscritorBinario(max_bytes, comprobar_detencion=comprobar_detencion)
     escritor.texto(nombre_entrada)
@@ -166,9 +165,9 @@ def codificar_resultado(nombre_entrada: str, lote, max_bytes: int, *, comprobar_
     return escritor.resultado()
 
 
-# Cuerpo de un frame RESULTADO: | u64 secuencia (desde 1) | contenido de codificar_resultado |
-# La secuencia identifica al resultado dentro de la ejecución. El contenido debe haberse
-# codificado con max_bytes - BYTES_U64 para que el cuerpo entre en el frame.
+# cuerpo de un frame RESULTADO: | u64 secuencia (desde 1) | contenido de codificar_resultado |
+# la secuencia identifica al resultado dentro de la ejecucion. El contenido tiene que
+# haberse codificado con max_bytes - BYTES_U64 para que el cuerpo entre en el frame
 def empaquetar_resultado(secuencia: int, contenido: bytes) -> bytes:
     escritor = EscritorBinario(BYTES_U64 + len(contenido))
     escritor.entero(secuencia, BYTES_U64)

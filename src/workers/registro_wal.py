@@ -1,8 +1,8 @@
 """
-Formato común de los registros de WAL: [tipo][identidad del lote][campos propios del worker].
+Formato comun de los registros del WAL: [tipo][identidad del lote][campos del worker].
 
-La identidad (origen, id_entrada, indice) permite reconstruir la deduplicación al arrancar.
-Cada worker define sus tipos y sus campos propios.
+Con la identidad (origen, id_entrada, indice) rearmo la deduplicacion al arrancar.
+Cada worker define sus tipos y sus campos.
 """
 
 from collections import namedtuple
@@ -18,7 +18,7 @@ IdentidadLote = namedtuple('IdentidadLote', 'origen id_entrada indice')
 
 
 def codificar(tipo, entrega, escribir_campos=None):
-    """Arma un registro; escribir_campos(escritor) agrega los campos propios del worker."""
+    """Arma el registro, escribir_campos(escritor) agrega los campos propios del worker"""
     escritor = EscritorBinario(MAX_BYTES_REGISTRO)
     escritor.entero(tipo, BYTES_U8)
     escritor.texto(entrega.origen.grupo)
@@ -32,8 +32,8 @@ def codificar(tipo, entrega, escribir_campos=None):
 
 def decodificar(datos):
     """
-    Devuelve (tipo, identidad, lector); el lector queda en los campos propios.
-    Quien los lee tiene q terminar con lector.finalizar().
+    Devuelve (tipo, identidad, lector), el lector queda parado en los campos del worker.
+    Quien los lee tiene q terminar con lector.finalizar()
     """
     lector = LectorBinario(datos)
     tipo = lector.entero(BYTES_U8)
@@ -45,5 +45,5 @@ def decodificar(datos):
 
 
 def entrega_de(entrada, identidad):
-    """Reconstruye la entrega de un registro, para anotarla en la deduplicación."""
+    """Rearma la entrega de un registro para anotarla en la deduplicacion"""
     return EntregaActual(entrada, identidad.origen, identidad.id_entrada, identidad.indice)
