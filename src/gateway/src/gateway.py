@@ -392,7 +392,20 @@ class ServidorGateway:
                 sesion.enviar(TipoFrame.ACK, numero.to_bytes(BYTE_8, "big"))
                 continue
 
-            # solo puedo recibir dato o eof
+            # El cliente confirma los resultados que ya escribió. Si confirma todos y el FIN ya se envió
+            # por esta sesión, la ejecución terminó: se borran sus logs.
+            if tipo is TipoFrame.ACK:
+                if len(cuerpo) != BYTE_8:
+                    raise ValueError("El ACK del cliente debe llevar la última secuencia escrita")
+                secuencia = int.from_bytes(cuerpo, "big")
+                ejecucion.confirmar(secuencia)
+                if (ejecucion.completa and secuencia == ejecucion.cantidad_resultados
+                        and ejecucion.fin_enviado_a(sesion)):
+                    ejecucion.finalizar()
+                    return
+                continue
+
+            # solo puedo recibir dato, eof o ack
             if tipo is not TipoFrame.EOF:
                 raise ValueError("Tipo de frame externo no admitido")
 
@@ -582,7 +595,7 @@ def ejecutar_gateway(detener, apagado):
 
     # Se recuperan las ejecuciones en curso antes de aceptar conexiones y de iniciar el receptor de resultados
     entradas_esperadas = {ruta.entrada for ruta in configuracion.rutas if ruta.destino == RESULTS_GROUP}
-    registro = RegistroEjecuciones(WAL_DIR, entradas_esperadas)
+    registro = RegistroEjecuciones(WAL_DIR, entradas_esperadas, configuracion.limites.ventana_lotes)
     publicador_config = replace(configuracion, proceso=IdentidadProceso(GATEWAY_GROUP, GATEWAY_INSTANCE))
     publicador = PublicadorMiddleware(publicador_config, rutas, detener)
     hilo, errores = _iniciar_receptor(configuracion, registro, detener)

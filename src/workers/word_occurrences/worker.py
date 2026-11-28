@@ -1,5 +1,4 @@
 import logging
-from src.middleware.interfaz import OperacionInterrumpida
 from typing import List
 
 from src.workers.base_worker import WorkerBase, instancia_de
@@ -114,29 +113,14 @@ class WordOccurrencesWorker(WorkerBase):
         id_ejecucion = entrada.id_ejecucion
 
         if entrada.nombre == "textos_historicos":
-            try:
-                self.middleware.finalizar_entrada("q5_average", Entrada(id_ejecucion, "cantidades_historicas"))
-            except OperacionInterrumpida:
-                raise
-            except Exception as error:
-                logger.debug("word_occurrences: error al finalizar en q5_average: %s", error)
+            self.middleware.finalizar_entrada("q5_average", Entrada(id_ejecucion, "cantidades_historicas"))
 
         elif entrada.nombre == "textos_recientes":
-            try:
-                self.middleware.finalizar_entrada("q5_comparator", Entrada(id_ejecucion, "candidatos"))
-            except OperacionInterrumpida:
-                raise
-            except Exception as error:
-                logger.debug("word_occurrences: error al finalizar en q5_comparator: %s", error)
+            self.middleware.finalizar_entrada("q5_comparator", Entrada(id_ejecucion, "candidatos"))
 
         # Si ya no quedan entradas pendientes para esta ejecución, cerramos la salida hacia frecuencias (Q4)
         if not self.middleware.entradas_pendientes(id_ejecucion):
-            try:
-                self.middleware.finalizar_entrada("frecuencias", Entrada(id_ejecucion, "palabras"))
-            except OperacionInterrumpida:
-                raise
-            except Exception as error:
-                logger.debug("word_occurrences: error al finalizar en frecuencias: %s", error)
+            self.middleware.finalizar_entrada("frecuencias", Entrada(id_ejecucion, "palabras"))
             # Q3 necesita el cierre de todas sus particiones: lo coordina el middleware
             self.middleware.finalizar_entrada("q3_intersection", Entrada(id_ejecucion, "palabras_idioma"))
 

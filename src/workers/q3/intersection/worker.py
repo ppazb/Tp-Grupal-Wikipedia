@@ -1,16 +1,15 @@
 from src.workers.base_worker import WorkerBase
 from src.workers.deduplicacion import DedupPorOrigen
-from src.workers.registro_wal import codificar, decodificar, entrega_de
 from src.workers.wal_ejecuciones import WalsPorEjecucion
 from src.common.protocol.dto import Datos, Entrada
-from src.common.protocol.primitivas import BYTES_U8, BYTES_U32
+from src.common.protocol.primitivas import BYTES_U8, BYTES_U32, EscritorBinario, LectorBinario
 from src.common.protocol.registros import Esquema, Idioma, Lote, Palabra
 
 
 GRUPO_RESULTADOS = "gateway_resultados"
 ENTRADA_RESULTADOS = "q3"
-ENTRADA = "palabras_idioma"
-TIPO_LOTE = 1  # registro del WAL: identidad del lote + los pares (palabra, idioma) que eran nuevos
+TIPO_PARES = 2  # registro del WAL: los pares (palabra, idioma) que eran nuevos, sin identidad de lote
+MAX_BYTES_REGISTRO = 1 << 28
 
 # Estado de cada palabra: en qué idiomas apareció y si ya se envió como resultado
 _EN, _FR, _ENVIADA = 1, 2, 4
@@ -28,8 +27,10 @@ class IntersectionQ3(WorkerBase):
     Una palabra se publica en cuanto se ve en ambos idiomas y no se vuelve a enviar.
 
     Los resultados de un lote se publican al terminar de procesarlo, así dependen solo del
-    estado persistido y del lote. El WAL guarda de cada lote únicamente los pares que
-    cambiaron el estado; al arrancar se reaplican en orden.
+    estado persistido y del lote. El WAL guarda únicamente los pares que cambiaron el estado,
+    sin identidad de lote y solo si hubo alguno: el estado se combina con un OR de bits, así que
+    reaplicar un par no cambia nada y el WAL crece con el vocabulario, no con los lotes.
+    La deduplicación vive solo en memoria.
     """
 
     def __init__(self, ruta_configuracion: str, directorio_wal: str = None):
@@ -44,12 +45,13 @@ class IntersectionQ3(WorkerBase):
     def _recuperar(self) -> None:
         for id_ejecucion, registros in self._wals.recuperar():
             for datos in registros:
-                _, identidad, lector = decodificar(datos)
+                lector = LectorBinario(datos)
+                if lector.entero(BYTES_U8) != TIPO_PARES:
+                    raise ValueError("Registro desconocido en el WAL de Q3")
                 for _ in range(lector.entero(BYTES_U32)):
                     palabra, idioma = lector.texto(), Idioma(lector.entero(BYTES_U8))
                     self._agregar_par(id_ejecucion, palabra, idioma)
                 lector.finalizar()
-                self._dedup.registrar(entrega_de(Entrada(id_ejecucion, ENTRADA), identidad))
 
     def _agregar_par(self, id_ejecucion: str, palabra: str, idioma: Idioma):
         """Anota el par en el estado. Devuelve None si no aportaba nada; si no, si completó la palabra."""
@@ -82,10 +84,10 @@ class IntersectionQ3(WorkerBase):
                 if completa:
                     resultados.append(Palabra(registro.palabra))
 
+        # Se publica antes de persistir: una palabra nunca queda como enviada en el WAL sin publicarse.
         self._publicar_resultados(id_ejecucion, resultados)
-        self._wals.agregar(id_ejecucion, codificar(
-            TIPO_LOTE, entrega, lambda escritor: _escribir_pares(escritor, pares_nuevos),
-        ))
+        if pares_nuevos:
+            self._wals.agregar(id_ejecucion, _codificar_pares(pares_nuevos))
         self._dedup.registrar(entrega)
 
     def _publicar_resultados(self, id_ejecucion: str, palabras: list) -> None:
@@ -119,8 +121,11 @@ class IntersectionQ3(WorkerBase):
         self._dedup.cerrar_ejecucion(id_ejecucion)
 
 
-def _escribir_pares(escritor, pares) -> None:
+def _codificar_pares(pares) -> bytes:
+    escritor = EscritorBinario(MAX_BYTES_REGISTRO)
+    escritor.entero(TIPO_PARES, BYTES_U8)
     escritor.entero(len(pares), BYTES_U32)
     for par in pares:
         escritor.texto(par.palabra)
         escritor.entero(par.idioma.value, BYTES_U8)
+    return escritor.resultado()

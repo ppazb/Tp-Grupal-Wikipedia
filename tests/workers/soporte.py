@@ -40,6 +40,7 @@ class Presupuesto:
 class MiddlewareFalso:
     def __init__(self):
         self.entrega_actual = None
+        self.identidad = IdentidadProceso('worker', 0)  # productor de los cierres que publica
         self.publicados = []   # EnvioDatos publicados
         self.finalizadas = []  # (grupo, entrada)
         self.pendientes = {'otra'}  # entradas sin cierre: no vacío evita cerrar la ejecución completa

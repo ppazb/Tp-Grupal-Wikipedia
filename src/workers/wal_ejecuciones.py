@@ -73,6 +73,10 @@ class WalsPorEjecucion:
             return iter(())
         return self._wal_de(id_ejecucion).iterar()
 
+    def reemplazar(self, id_ejecucion, registros):
+        """Reemplaza atómicamente el WAL de la ejecución por los registros dados (foto)."""
+        self._wal_de(id_ejecucion).reemplazar(registros)
+
     def cerrar_ejecucion(self, id_ejecucion):
         """Marca la ejecución como cerrada y borra su WAL (en ese orden)."""
         self._cerradas_wal.agregar(id_ejecucion.encode("utf-8"))

@@ -24,6 +24,14 @@ class AcumuladorFrecuencias:
         frecuencias = self._frecuencias.setdefault(id_ejecucion, {})
         frecuencias[aporte.palabra] = frecuencias.get(aporte.palabra, 0) + 1
 
+    def fijar(self, id_ejecucion: str, palabra: str, cantidad: int) -> None:
+        """Asigna directamente la cantidad de una palabra (restauración desde una foto)."""
+        self._validar_ejecucion(id_ejecucion)
+        self._validar_aporte(Palabra(palabra))
+        if type(cantidad) is not int or cantidad <= 0:
+            raise ValueError("La cantidad debe ser un entero positivo")
+        self._frecuencias.setdefault(id_ejecucion, {})[palabra] = cantidad
+
     def iterar_conteos(self, id_ejecucion: str) -> Iterator[ConteoPalabra]:
         """Recorre los conteos ordenados por palabra, sin consumirlos.
 

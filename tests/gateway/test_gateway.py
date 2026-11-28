@@ -37,6 +37,7 @@ with patch.dict(os.environ, _entorno_del_gateway_en_el_compose()):
 from src.middleware.configuracion.cargador import cargar_configuracion
 
 MAX_BYTES = 65536
+VENTANA_LOTES = 8
 ENTRADA_RESULTADOS = "resultados_finales_q1"
 
 
@@ -121,7 +122,7 @@ class GatewayEnPruebas(unittest.TestCase):
 
     def levantar(self):
         """Arranca un gateway sobre el mismo WAL: el anterior, si lo hay, 'se cayó' sin abandonar nada."""
-        self.registro = RegistroEjecuciones(self.temporal.name, {ENTRADA_RESULTADOS})
+        self.registro = RegistroEjecuciones(self.temporal.name, {ENTRADA_RESULTADOS}, VENTANA_LOTES)
         self.detener = threading.Event()
         self.servidor = ServidorGateway(
             "127.0.0.1", 0, MAX_BYTES, (), self.publicador, self.detener, 1, self.registro, self.ESPERA_REANUDACION,
@@ -174,6 +175,9 @@ class GatewayEnPruebas(unittest.TestCase):
 
     def enviar_eof(self, cliente, cantidad):
         enviar_frame(cliente, TipoFrame.EOF, cantidad.to_bytes(8, "big"), MAX_BYTES)
+
+    def confirmar(self, cliente, secuencia):
+        enviar_frame(cliente, TipoFrame.ACK, secuencia.to_bytes(8, "big"), MAX_BYTES)
 
     def respuesta(self, cliente):
         tipo, cuerpo = recibir_frame(cliente, MAX_BYTES)
@@ -400,6 +404,9 @@ class TestResultados(GatewayEnPruebas):
         self.assertEqual(self.leer_resultados(cliente, 2),
                          [(1, ENTRADA_RESULTADOS, self.LOTES[0]), (2, ENTRADA_RESULTADOS, self.LOTES[1])])
         self.assertIs(recibir_frame(cliente, MAX_BYTES)[0], TipoFrame.FIN)
+        # Hasta que el cliente confirma el FIN, la ejecución y sus logs siguen en pie
+        self.assertIsNotNone(self.registro.obtener(id_ejecucion))
+        self.confirmar(cliente, 2)
         self.esperar(lambda: self.registro.obtener(id_ejecucion) is None)
 
     def test_resultado_duplicado_se_descarta(self):
@@ -456,6 +463,7 @@ class TestResultados(GatewayEnPruebas):
         self.reanudar(nuevo, id_ejecucion, ultima_secuencia=0)
         self.assertEqual([secuencia for secuencia, _, _ in self.leer_resultados(nuevo, 2)], [1, 2])
         self.assertIs(recibir_frame(nuevo, MAX_BYTES)[0], TipoFrame.FIN)
+        self.confirmar(nuevo, 2)
         self.esperar(lambda: self.registro.obtener(id_ejecucion) is None)
 
     def test_entradas_cerradas_se_recuperan_y_completan_la_ejecucion(self):

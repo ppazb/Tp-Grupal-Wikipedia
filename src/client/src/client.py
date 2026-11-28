@@ -33,6 +33,8 @@ LOG_LEVEL = os.environ.get("LOG_LEVEL", "INFO").upper()
 # Backoff entre intentos de reconexion:
 ESPERA_RECONEXION_MIN_SEGUNDOS = 0.5
 ESPERA_RECONEXION_MAX_SEGUNDOS = 5.0
+# Cada tantos resultados nuevos el cliente los confirma al gateway, que puede compactar sus logs
+RESULTADOS_POR_ACK = 100
 
 # Cada cliente guarda sus resultados en OUTPUT_DIR/client_<id>
 DIRECTORIO_RESULTADOS = os.path.join(OUTPUT_DIR, f"client_{CLIENT_ID}")
@@ -68,6 +70,7 @@ class SesionGateway:
         self._transporte = None
         self.id_ejecucion = None
         self.ultima_secuencia = 0
+        self.ultima_confirmada = 0  # última secuencia confirmada al gateway con un ACK
         self.lote_pendiente = None #(número, cuerpo) del ultimo DATOS sin confirmar
         self.eof_pendiente = False
         # lo que el gateway ya informo en el último REANUDADO
@@ -184,6 +187,14 @@ class SesionGateway:
             return
         self._escritor.escribir(nombre, lote)
         self.ultima_secuencia = secuencia
+        if self.ultima_secuencia - self.ultima_confirmada >= RESULTADOS_POR_ACK:
+            self._confirmar_resultados()
+
+    def _confirmar_resultados(self):
+        """Confirma al gateway lo escrito hasta ahora (por la misma conexión y hilo que los lotes)."""
+        self._escritor.sincronizar()
+        enviar_frame(self._transporte, TipoFrame.ACK, self.ultima_secuencia.to_bytes(8, "big"), self._max_bytes)
+        self.ultima_confirmada = self.ultima_secuencia
 
     # Responde con ACK al ERROR del gateway para que pueda cerrar la conexión
     def _descartar_si_error(self, tipo, cuerpo):
@@ -227,13 +238,16 @@ class SesionGateway:
         self._con_reconexion(intento, lambda: self.eof_recibido)
         self.eof_pendiente = False
 
-    # Tras el EOF el gateway sigue enviando resultados hasta que termina la ejecución (FIN)
+    # Tras el EOF el gateway sigue enviando resultados hasta el FIN. El gateway conserva los resultados
+    # hasta que el cliente los escribió y confirma el FIN: si la conexión se corta antes del ACK,
+    # se reanuda y el gateway envía el FIN de nuevo.
     def recibir_resultados(self):
         def intento():
             tipo, cuerpo = self._leer_respuesta("los resultados")
             self._descartar_si_error(tipo, cuerpo)
             if tipo is not TipoFrame.FIN:
                 raise ValueError("El gateway envió un frame inesperado mientras entregaba resultados")
+            self._confirmar_resultados()
 
         self._con_reconexion(intento)
 

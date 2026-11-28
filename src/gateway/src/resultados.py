@@ -2,7 +2,6 @@
 import logging
 import socket
 import threading
-import time
 
 from ...common.external_protocol import TipoFrame, codificar_resultado, empaquetar_resultado, enviar_frame
 from ...common.protocol.primitivas import BYTES_U64
@@ -62,10 +61,15 @@ def emitir_resultados(ejecucion, sesion, ultima_secuencia):
     """Envía por la sesión los resultados de la ejecución desde la secuencia siguiente a ultima_secuencia.
 
     Espera en la condición de la ejecución (sin polling) a que haya un resultado nuevo, la ejecución
-    se complete o la conexión se rompa. Con el cursor al final de la ejecución completa envía FIN,
-    lo anota y borra los logs. Termina al romperse la sesión o cerrarse la ejecución.
+    se complete o la conexión se rompa. Con el cursor al final de la ejecución completa envía FIN y
+    termina: los logs se borran cuando el cliente confirma el FIN con un ACK (lo atiende el gateway).
+    Termina al romperse la sesión o cerrarse la ejecución.
     """
     cursor = ultima_secuencia
+    with ejecucion.condicion:
+        if cursor + 1 < ejecucion.base:
+            raise ValueError(
+                f"El cliente pidió desde la secuencia {cursor + 1} pero ya confirmó hasta {ejecucion.base - 1}")
     while True:
         with ejecucion.condicion:
             ejecucion.condicion.wait_for(
@@ -79,10 +83,9 @@ def emitir_resultados(ejecucion, sesion, ultima_secuencia):
 
         try:
             if not hay_resultado:
+                # Se anota antes de enviar: el ACK del cliente puede llegar enseguida
+                ejecucion.marcar_fin_enviado(sesion)
                 sesion.enviar(TipoFrame.FIN, b"")
-                if ejecucion.finalizar():
-                    LOG.info("Ejecución %s: resultados entregados al cliente. Ejecución de inicio a fin: %.1f s",
-                             ejecucion.id, time.monotonic() - ejecucion.inicio)
                 return
             cursor += 1
             sesion.enviar(TipoFrame.RESULTADO, empaquetar_resultado(cursor, contenido))

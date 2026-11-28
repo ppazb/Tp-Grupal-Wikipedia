@@ -1,5 +1,4 @@
 import logging
-from src.middleware.interfaz import OperacionInterrumpida
 from typing import Optional
 
 from src.workers.base_worker import WorkerBase, instancia_de
@@ -92,25 +91,15 @@ class DateRouter(WorkerBase):
 
         # Envio hacia rama NLP / Q5: Históricos
         if textos_historicos:
-            try:
-                entrada_hist = Entrada(id_ejecucion, "textos_historicos")
-                lote_hist = Lote(Esquema.TEXTO_ARTICULO, tuple(textos_historicos))
-                self.middleware.publicar(self.envio("word_occurrences", Datos(entrada_hist, lote_hist)))
-            except OperacionInterrumpida:
-                raise
-            except Exception as error:
-                logger.debug("date_router: no se publicó en word_occurrences (historicos): %s", error)
+            entrada_hist = Entrada(id_ejecucion, "textos_historicos")
+            lote_hist = Lote(Esquema.TEXTO_ARTICULO, tuple(textos_historicos))
+            self.middleware.publicar(self.envio("word_occurrences", Datos(entrada_hist, lote_hist)))
 
         # Envio hacia rama NLP / Q5: Recientes
         if textos_recientes:
-            try:
-                entrada_rec = Entrada(id_ejecucion, "textos_recientes")
-                lote_rec = Lote(Esquema.TEXTO_ARTICULO, tuple(textos_recientes))
-                self.middleware.publicar(self.envio("word_occurrences", Datos(entrada_rec, lote_rec)))
-            except OperacionInterrumpida:
-                raise
-            except Exception as error:
-                logger.debug("date_router: no se publicó en word_occurrences (recientes): %s", error)
+            entrada_rec = Entrada(id_ejecucion, "textos_recientes")
+            lote_rec = Lote(Esquema.TEXTO_ARTICULO, tuple(textos_recientes))
+            self.middleware.publicar(self.envio("word_occurrences", Datos(entrada_rec, lote_rec)))
 
 
     def al_finalizar(self, entrada: Entrada) -> None:
@@ -124,13 +113,8 @@ class DateRouter(WorkerBase):
         self.middleware.finalizar_entrada("q1_filter_lang", Entrada(id_ejecucion, "historicos_q1"))
 
         # Rama NLP / Q5
-        try:
-            self.middleware.finalizar_entrada("word_occurrences", Entrada(id_ejecucion, "textos_historicos"))
-            self.middleware.finalizar_entrada("word_occurrences", Entrada(id_ejecucion, "textos_recientes"))
-        except OperacionInterrumpida:
-            raise
-        except Exception as error:
-            logger.debug("date_router: no se propagó EOF a word_occurrences: %s", error)
+        self.middleware.finalizar_entrada("word_occurrences", Entrada(id_ejecucion, "textos_historicos"))
+        self.middleware.finalizar_entrada("word_occurrences", Entrada(id_ejecucion, "textos_recientes"))
 
         # Rama Query 2
         self.middleware.finalizar_entrada("q2_filter_bio", Entrada(id_ejecucion, "historicos_q2"))

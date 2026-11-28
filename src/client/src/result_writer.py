@@ -104,6 +104,13 @@ class EscritorResultados:
             relativa = os.path.relpath(transferencia.ruta, self._directorio)
             self._fila(nombre_entrada, (fragmento.nombre, fragmento.url, relativa), ("nombre", "url", "archivo"))
 
+    def sincronizar(self):
+        """Vuelca a disco lo escrito hasta ahora: el cliente lo confirma recién después de esto."""
+        for archivo, _ in self._tablas.values():
+            archivo.flush()
+        for transferencia in self._transferencias.values():
+            transferencia.archivo.flush()
+
     def cerrar(self):
         """Cierra todos los archivos y elimina imágenes incompletas, una sola vez."""
         tablas, self._tablas = self._tablas, {}
